@@ -30,7 +30,7 @@ jobs:
           fi
           code=$(curl -sS -o /tmp/dispatch-body.json -w '%{http_code}' \
             -H "Authorization: Bearer $CRON_SECRET" \
-            https://apex-f1-murex.vercel.app/api/push/dispatch)
+            https://apexf1.web.id/api/push/dispatch)
           cat /tmp/dispatch-body.json
           if [ "$code" = "503" ] && grep -q 'not configured' /tmp/dispatch-body.json; then
             echo "::warning::Push is not fully configured on the deployment yet (VAPID keys / Supabase migration pending); skipping."
