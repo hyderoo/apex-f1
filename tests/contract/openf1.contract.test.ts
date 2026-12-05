@@ -29,8 +29,40 @@ let sessionKey = 0;
 let driverNumber = 0;
 let sessionStart = "";
 
+/**
+ * OpenF1 gates ALL API access (including past sessions) behind a paid API key
+ * while a live F1 session is running, so every endpoint answers HTTP 401 with
+ * {"detail":"Live F1 session in progress..."}. That is temporary provider
+ * availability, not schema drift, so on race weekends the suite SKIPS instead
+ * of failing. Anything else (non-401) still fails the run.
+ */
+function isOpenF1LiveGate(e: unknown): boolean {
+  return e instanceof Error && /^HTTP 401 for https:\/\/api\.openf1\.org/.test(e.message);
+}
+
+/** it() wrapper: skip on the OpenF1 live-session gate or a missing reference session. */
+function itOpenF1(name: string, fn: () => Promise<void>, needsReferenceSession = true) {
+  it(name, async (ctx) => {
+    if (needsReferenceSession && !sessionKey) {
+      // Reference session undiscovered; the "sessions" test already skipped
+      // or failed; dependent endpoints cannot run without it.
+      ctx.skip();
+      return;
+    }
+    try {
+      await fn();
+    } catch (e) {
+      if (isOpenF1LiveGate(e)) {
+        ctx.skip();
+        return;
+      }
+      throw e;
+    }
+  }, 60000);
+}
+
 describe("OpenF1 contract", () => {
-  it("sessions (also discovers the reference session)", async () => {
+  itOpenF1("sessions (also discovers the reference session)", async () => {
     const all = (await fetchJson(`${BASE}/sessions?${qs({ year: 2026, session_name: "Race" })}`)) as Record<string, unknown>[];
     expect(Array.isArray(all)).toBe(true);
     // Latest COMPLETED race — the list includes future rounds, which have no data.
@@ -45,9 +77,9 @@ describe("OpenF1 contract", () => {
     sessionKey = ref.session_key as number;
     sessionStart = ref.date_start as string;
     await pace();
-  }, 60000);
+  }, false);
 
-  it("meetings", async () => {
+  itOpenF1("meetings", async () => {
     const rows = (await fetchJson(`${BASE}/meetings?${qs({ year: 2026 })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
     assertRowShape("meetings", rows[0], {
@@ -57,9 +89,9 @@ describe("OpenF1 contract", () => {
       year: N(), circuit_type: S(true), circuit_image: S(true),
     });
     await pace();
-  }, 60000);
+  }, false);
 
-  it("drivers (also discovers the reference driver)", async () => {
+  itOpenF1("drivers (also discovers the reference driver)", async () => {
     const rows = (await fetchJson(`${BASE}/drivers?${qs({ session_key: sessionKey })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
     assertRowShape("drivers", rows[0], {
@@ -69,9 +101,9 @@ describe("OpenF1 contract", () => {
     });
     driverNumber = rows[0].driver_number as number;
     await pace();
-  }, 60000);
+  });
 
-  it("laps", async () => {
+  itOpenF1("laps", async () => {
     const rows = (await fetchJson(`${BASE}/laps?${qs({ session_key: sessionKey, driver_number: driverNumber, lap_number: 1 })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
     assertRowShape("laps", rows[0], {
@@ -80,9 +112,9 @@ describe("OpenF1 contract", () => {
       st_speed: N(true), i1_speed: N(true), i2_speed: N(true), date_start: S(true),
     });
     await pace();
-  }, 60000);
+  });
 
-  it("car_data (bounded 1-minute window)", async () => {
+  itOpenF1("car_data (bounded 1-minute window)", async () => {
     const end = new Date(new Date(sessionStart).getTime() + 60_000).toISOString();
     const rows = (await fetchJson(`${BASE}/car_data?${qs({ session_key: sessionKey, driver_number: driverNumber, "date>=": sessionStart, "date<": end })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
@@ -91,9 +123,9 @@ describe("OpenF1 contract", () => {
       throttle: N(), brake: N(), drs: N(true), date: S(),
     });
     await pace();
-  }, 60000);
+  });
 
-  it("location (bounded 1-minute window)", async () => {
+  itOpenF1("location (bounded 1-minute window)", async () => {
     const end = new Date(new Date(sessionStart).getTime() + 60_000).toISOString();
     const rows = (await fetchJson(`${BASE}/location?${qs({ session_key: sessionKey, driver_number: driverNumber, "date>=": sessionStart, "date<": end })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
@@ -101,9 +133,9 @@ describe("OpenF1 contract", () => {
       driver_number: N(), x: N(), y: N(), z: N(), date: S(),
     });
     await pace();
-  }, 60000);
+  });
 
-  it("weather", async () => {
+  itOpenF1("weather", async () => {
     const rows = (await fetchJson(`${BASE}/weather?${qs({ session_key: sessionKey })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
     assertRowShape("weather", rows[0], {
@@ -111,9 +143,9 @@ describe("OpenF1 contract", () => {
       wind_speed: N(), wind_direction: N(), rainfall: N(), date: S(),
     });
     await pace();
-  }, 60000);
+  });
 
-  it("stints", async () => {
+  itOpenF1("stints", async () => {
     const rows = (await fetchJson(`${BASE}/stints?${qs({ session_key: sessionKey, driver_number: driverNumber })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
     assertRowShape("stints", rows[0], {
@@ -122,9 +154,9 @@ describe("OpenF1 contract", () => {
       session_key: N(), meeting_key: N(),
     });
     await pace();
-  }, 60000);
+  });
 
-  it("pit (may be empty for a clean session — shape checked when rows exist)", async () => {
+  itOpenF1("pit (may be empty for a clean session — shape checked when rows exist)", async () => {
     const rows = await fetchJsonAllowEmpty(`${BASE}/pit?${qs({ session_key: sessionKey })}`);
     expect(Array.isArray(rows)).toBe(true);
     if (rows.length > 0) {
@@ -134,9 +166,9 @@ describe("OpenF1 contract", () => {
       });
     }
     await pace();
-  }, 60000);
+  });
 
-  it("team_radio (coverage varies — shape checked when rows exist)", async () => {
+  itOpenF1("team_radio (coverage varies — shape checked when rows exist)", async () => {
     const rows = await fetchJsonAllowEmpty(`${BASE}/team_radio?${qs({ session_key: sessionKey })}`);
     expect(Array.isArray(rows)).toBe(true);
     if (rows.length > 0) {
@@ -146,9 +178,9 @@ describe("OpenF1 contract", () => {
       });
     }
     await pace();
-  }, 60000);
+  });
 
-  it("intervals", async () => {
+  itOpenF1("intervals", async () => {
     const rows = (await fetchJson(`${BASE}/intervals?${qs({ session_key: sessionKey, driver_number: driverNumber })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
     // gap_to_leader / interval are numbers or "+1 LAP"-style strings — both valid.
@@ -159,16 +191,16 @@ describe("OpenF1 contract", () => {
       expect(v === null || typeof v === "number" || typeof v === "string", `${k} should be number|string|null`).toBe(true);
     }
     await pace();
-  }, 60000);
+  });
 
-  it("position", async () => {
+  itOpenF1("position", async () => {
     const rows = (await fetchJson(`${BASE}/position?${qs({ session_key: sessionKey, driver_number: driverNumber })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
     assertRowShape("position", rows[0], { driver_number: N(), position: N(), date: S() });
     await pace();
-  }, 60000);
+  });
 
-  it("race_control", async () => {
+  itOpenF1("race_control", async () => {
     const rows = (await fetchJson(`${BASE}/race_control?${qs({ session_key: sessionKey })}`)) as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
     assertRowShape("race_control", rows[0], {
@@ -176,9 +208,9 @@ describe("OpenF1 contract", () => {
       sector: N(true), date: S(), driver_number: N(true), lap_number: N(true),
     });
     await pace();
-  }, 60000);
+  });
 
-  it("overtakes (may be empty — shape checked when rows exist)", async () => {
+  itOpenF1("overtakes (may be empty — shape checked when rows exist)", async () => {
     const rows = await fetchJsonAllowEmpty(`${BASE}/overtakes?${qs({ session_key: sessionKey })}`);
     expect(Array.isArray(rows)).toBe(true);
     if (rows.length > 0) {
@@ -188,12 +220,12 @@ describe("OpenF1 contract", () => {
       });
     }
     await pace();
-  }, 60000);
+  });
 
   // OpenF1's starting_grid beta currently has no 2026 rows (404); the app
   // documents this and falls back to qualifying classification. 404/empty is
   // the accepted current state — if rows ever appear their shape is checked.
-  it("starting_grid (currently no 2026 coverage — shape checked when rows exist)", async () => {
+  itOpenF1("starting_grid (currently no 2026 coverage — shape checked when rows exist)", async () => {
     const rows = await fetchJsonAllowEmpty(`${BASE}/starting_grid?${qs({ session_key: sessionKey })}`);
     expect(Array.isArray(rows)).toBe(true);
     if (rows.length > 0) {
@@ -202,5 +234,5 @@ describe("OpenF1 contract", () => {
         session_key: N(), meeting_key: N(),
       });
     }
-  }, 60000);
+  });
 });
