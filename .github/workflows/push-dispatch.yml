@@ -1,19 +1,15 @@
 name: push-dispatch
 
-# Session notifications fire 15/30/60 min before a session starts, so the
-# daily Vercel Hobby cron is too coarse — this workflow pokes the dispatch
-# route every 15 minutes instead. Requires the CRON_SECRET repo secret
-# (same value as the Vercel env var).
+# Session notifications fire 15/30/60 min before a session starts, so a daily
+# cron is too coarse — this workflow pokes the dispatch route instead.
 #
-# Until the deployment is fully configured (repo secret + Vercel VAPID keys
-# + migration 0002) runs skip with a warning, not a failure — an unfinished
-# setup is expected, and 96 red runs a day would just be noise. Once
-# configured, any non-2xx from the route fails loudly: that is a real
-# problem (route down, wrong secret, dispatch error).
+# The 15-minute schedule is OFF for now: push is not configured on the
+# deployment (no VAPID private key), and the current host has no CRON_SECRET,
+# so every scheduled run only produced "401 unauthorized". Run this manually
+# after setting CRON_SECRET on the deployment and adding the VAPID keys, then
+# put the schedule back.
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 jobs:
